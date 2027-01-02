@@ -149,15 +149,16 @@ class SharedTopic
           LibXR::STDIO::Printf<"Error: interval_ms must be greater than 0.\r\n">();
           return -1;
         }
-        auto start = self->rx_count_;
+        uint32_t start = self->rx_count_;
         while (time > 0)
         {
           LibXR::Thread::Sleep(delay);
-          LibXR::STDIO::Printf<"%f Mbps\r\n">(
-              static_cast<float>(self->rx_count_ - start) * 8.0 / 1024.0 / 1024.0 /
-              delay * 1000.0);
+          const uint32_t current = self->rx_count_;
+          LibXR::STDIO::Printf<"%f Mbps\r\n">(static_cast<float>(current - start) * 8.0f /
+                                              1024.0f / 1024.0f /
+                                              static_cast<float>(delay) * 1000.0f);
           time -= delay;
-          start = self->rx_count_;
+          start = current;
         }
       }
     }
@@ -179,6 +180,7 @@ class SharedTopic
     {
       if (sync_read_(LibXR::RawData{nullptr, 0U}) != LibXR::ErrorCode::OK)
       {
+        LibXR::Thread::Sleep(1);
         continue;
       }
 
@@ -193,7 +195,7 @@ class SharedTopic
         }
 
         server_.ParseData(LibXR::ConstRawData{rx_buffer_.addr_, size});
-        rx_count_ += size;
+        rx_count_ += static_cast<uint32_t>(size);
       }
     }
   }
@@ -204,7 +206,7 @@ class SharedTopic
 
   LibXR::RawData rx_buffer_;
 
-  size_t rx_count_ = 0;
+  uint32_t rx_count_ = 0U;
 
   char* cmd_name_;
 
