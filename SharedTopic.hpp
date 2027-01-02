@@ -7,6 +7,7 @@ depends: []
 === END MANIFEST === */
 // clang-format on
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -16,9 +17,9 @@ depends: []
 #include "libxr_rw.hpp"
 #include "libxr_type.hpp"
 #include "logger.hpp"
+#include "make_sync.hpp"
 #include "message.hpp"
 #include "ramfs.hpp"
-#include "semaphore.hpp"
 #include "thread.hpp"
 #include "uart.hpp"
 
@@ -87,10 +88,11 @@ class SharedTopic
         cmd_name_(new char[sizeof("shared_topic:") + strlen(uart_name)]),
         cmd_file_((strcpy(cmd_name_, "shared_topic:"),
                    strcpy(cmd_name_ + strlen("shared_topic:"), uart_name),
-                   LibXR::RamFS::CreateFile(cmd_name_, CommandFunc, this)))
+                   LibXR::RamFS::CreateFile(cmd_name_, CommandFunc, this))),
+        sync_read_(LibXR::MakeSync(uart_->Read))
   {
-    ASSERT(uart_->read_port_ != nullptr);
-    ASSERT(uart_->read_port_->Readable());
+    ASSERT(uart_->Read.Port() != nullptr);
+    ASSERT(uart_->Read->Readable());
 
     for (auto config : topic_configs)
     {
@@ -173,22 +175,19 @@ class SharedTopic
 
   void RunRxLoop()
   {
-    LibXR::ReadOperation wait_op(rx_sem_);
-    LibXR::ReadOperation read_op;
-
     while (true)
     {
-      auto read_status = uart_->Read({nullptr, 0}, wait_op);
-      if (read_status != LibXR::ErrorCode::OK)
+      if (sync_read_(LibXR::RawData{nullptr, 0U}) != LibXR::ErrorCode::OK)
       {
         continue;
       }
 
-      while (uart_->read_port_->Size() > 0)
+      while (const size_t avail = uart_->Read->Size())
       {
-        auto size = LibXR::min(uart_->read_port_->Size(), rx_buffer_.size_);
-        read_status = uart_->Read(LibXR::RawData{rx_buffer_.addr_, size}, read_op);
-        if (read_status != LibXR::ErrorCode::OK)
+        auto size = LibXR::min(avail, rx_buffer_.size_);
+        if (sync_read_.WithTimeout(std::chrono::milliseconds{0},
+                                   LibXR::RawData{rx_buffer_.addr_, size}) !=
+            LibXR::ErrorCode::OK)
         {
           break;
         }
@@ -211,6 +210,6 @@ class SharedTopic
 
   LibXR::RamFS::File cmd_file_;
 
-  LibXR::Semaphore rx_sem_;
+  LibXR::Sync<&LibXR::UART::Read> sync_read_;
   LibXR::Thread rx_thread_;
 };
